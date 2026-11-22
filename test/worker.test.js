@@ -248,3 +248,15 @@ test('worker: a plan for a wish without a card in the group is still short text,
   assert.equal(w.of('sendPhoto').length, photos);
   assert.equal(w.of('sendMessage').at(-1).params.text, '📅 <b>В план:</b> Агрегат для значков\nдата пока не выбрана · 50\u00a0€ · Миша'.replace('\u00a0', w.of('sendMessage').at(-1).params.text.match(/50(.)€/)[1]));
 });
+
+test('worker: MEMBER_IDS lets people in by id as members; ADMIN_IDS as admins', async () => {
+  const w = world({ members: { 1: 'creator', 40: 'unknown', 41: 'left', 42: 'administrator' }, props: { MEMBER_IDS: '40, 41,42', ADMIN_IDS: '43' } });
+  for (const id of [40, 41]) {
+    const r = await w.call('list', {}, { id, first_name: 'Digital' });
+    assert.deepEqual([r.ok, r.data && r.data.me.isAdmin], [true, false], `id ${id}`);
+  }
+  assert.equal((await w.call('list', {}, { id: 42, first_name: 'Адм' })).data.me.isAdmin, true, 'a group admin stays admin');
+  assert.equal((await w.call('list', {}, { id: 43, first_name: 'Head' })).data.me.isAdmin, true);
+  assert.equal((await w.call('list', {}, { id: 44, first_name: 'Eve' })).status, 403);
+  assert.equal((await w.call('update', { id: 'x', patch: { planned: true } }, { id: 40, first_name: 'Digital' })).status, 404);
+});

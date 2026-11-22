@@ -96,17 +96,17 @@ const fail = (message, status = 400) => {
 
 /* ---------------- settings (D1 table props) ---------------- */
 
-// Settings rarely change; each isolate keeps them for a minute and updates its copy when it writes.
-let propsCache = null;
-let propsAt = 0;
+// Settings rarely change; each isolate keeps them for a minute (per database) and updates its copy when it writes.
+const propsCache = new WeakMap();
 
 async function loadProps(a) {
   if (a.props) return a.props;
-  if (propsCache && Date.now() - propsAt < 60000) return (a.props = propsCache);
+  const kept = propsCache.get(a.env.DB);
+  if (kept && Date.now() - kept.at < 60000) return (a.props = kept.props);
   const { results } = await a.env.DB.prepare('SELECT key, value FROM props').all();
-  propsCache = Object.fromEntries(results.map((row) => [row.key, row.value]));
-  propsAt = Date.now();
-  return (a.props = propsCache);
+  const props = Object.fromEntries(results.map((row) => [row.key, row.value]));
+  propsCache.set(a.env.DB, { props, at: Date.now() });
+  return (a.props = props);
 }
 
 const prop = (a, key) => (a.props && a.props[key]) || '';
@@ -271,6 +271,8 @@ async function access(a, userId) {
       fail('Не удалось проверить участие через Telegram. Попробуйте чуть позже', 503);
     }
   }
+  // Let in by id (MEMBER_IDS), e.g. people outside the group or the bot hasn't met: members, not admins.
+  if (!result.allowed && ids(prop(a, 'MEMBER_IDS')).includes(id)) result = { allowed: true, admin: false };
   if (result.allowed) delete result.unknown;
   else {
     // For check-ups from outside (GET /): how many were turned away and why, never who.
@@ -410,6 +412,7 @@ async function health(a) {
       newestWish: wishes.map((w) => w.createdAt || '').sort().pop() || null,
       lastPostError: prop(a, 'LAST_POST_ERROR') || null,
       extraAdmins: ids(prop(a, 'ADMIN_IDS')).length,
+      extraMembers: ids(prop(a, 'MEMBER_IDS')).length,
       accessGroups: accessGroups(a).length,
       denied,
     },
