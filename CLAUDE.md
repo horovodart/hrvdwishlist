@@ -56,8 +56,17 @@ cd public && python3 -m http.server 8000          # look at the app; demo mode o
 3. `tools/deploy.sh "what changed"` (same as `npm run deploy`): tests → `wrangler deploy` of the
    Worker → push to the default branch → bot menu button with a fresh `?v=<commit>` address →
    checks the live Worker answers with this version. It needs `.env.local` with
-   `CLOUDFLARE_API_TOKEN` and `BOT_TOKEN`, which only Миша's Mac has. In a cloud session leave
-   the change committed on a branch and tell Миша it needs `tools/deploy.sh` from his Mac.
+   `CLOUDFLARE_API_TOKEN` and `BOT_TOKEN`. Миша no longer releases from a Mac; in the cloud:
+   - The **"HOROVOD apps"** cloud environment injects the Cloudflare key through its proxy (no
+     variable holds it). Release the Worker with `npm test`, then from `worker/`:
+     `npm install && CLOUDFLARE_API_TOKEN=proxy-injected WRANGLER_SEND_METRICS=false npx wrangler deploy --var VERSION:$(git rev-parse --short HEAD)`,
+     then check `GET https://hrvd-wishlist.horovod.workers.dev/` shows that version. First make
+     sure the live version (`GET /`) is in the default branch's history and that the `worker/`
+     diff from it to what you deploy is only the intended change.
+   - **No bot key in the cloud:** Telegram takes it in the request address, so the proxy can't
+     add it, and the menu button can't be refreshed from here. Screens go out by pushing to the
+     default branch (GitHub Actions stamps `?v=` on the files); tell Миша an old cached copy may
+     show until the menu button gets a fresh address.
 
 - **Screens** are published by `.github/workflows/pages.yml` (runs `npm test`, stamps `?v=<commit>`
   on the files, publishes `public/` to `https://horovodart.github.io/hrvdwishlist/`) — only from
