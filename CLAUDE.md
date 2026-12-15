@@ -47,19 +47,19 @@ cd public && python3 -m http.server 8000          # look at the app; demo mode o
 
 ## Going live
 
-- **Screens:** `.github/workflows/pages.yml` runs `npm test`, stamps `?v=<commit>` on the files
-  (Telegram keeps old copies otherwise) and publishes `public/` — but only from the repository's
-  **default branch**, which is currently `claude/bold-cerf-acz1wo`, not `main`. A push to `main`
-  publishes nothing until the default branch is switched in the GitHub settings.
-- **Server:** from `worker/`: `npm install`, then
-  `npx wrangler deploy --var VERSION:$(git rev-parse --short HEAD)` with `CLOUDFLARE_API_TOKEN`
-  set. Cloud sessions don't have that token: leave the change committed and tell Миша the server
-  needs a deploy from his Mac.
-- **Never run `tools/deploy.sh` / `npm run deploy`.** It is from the Apps Script era: it would
-  point `public/config.js` back at the frozen Google server. A hook in `.claude/settings.json`
-  blocks it.
-- **Before anything goes live:** `npm test` is green (the same hook runs it before every
-  `git push` and blocks the push if it fails; don't bypass it), then run the `release-reviewer`
-  agent on the changes since the last release and fix what it marks as blocking.
-- `README.md` and old scripts give the Pages address as `popovnehuligan.github.io/hrvdhub/`; the
-  repository now lives at `horovodart/hrvdwishlist`. Check the live address before relying on it.
+1. `npm test` is green. A hook in `.claude/settings.json` runs it before every `git push` and
+   blocks the push if it fails; don't bypass it.
+2. Run the `release-reviewer` agent on the changes since the last release and fix what it marks
+   as blocking.
+3. `tools/deploy.sh "what changed"` (same as `npm run deploy`): tests → `wrangler deploy` of the
+   Worker → push to the default branch → bot menu button with a fresh `?v=<commit>` address →
+   checks the live Worker answers with this version. It needs `.env.local` with
+   `CLOUDFLARE_API_TOKEN` and `BOT_TOKEN`, which only Миша's Mac has. In a cloud session leave
+   the change committed on a branch and tell Миша it needs `tools/deploy.sh` from his Mac.
+
+- **Screens** are published by `.github/workflows/pages.yml` (runs `npm test`, stamps `?v=<commit>`
+  on the files, publishes `public/` to `https://horovodart.github.io/hrvdwishlist/`) — only from
+  the repository's **default branch**, currently `claude/bold-cerf-acz1wo`, not `main`. Pushing
+  there publishes the screens without deploying the Worker, so don't push there to release.
+- `apps-script/`, its tests and the Apps Script code still mention the old Pages address
+  `popovnehuligan.github.io/hrvdhub/`; that is history, not the live address.

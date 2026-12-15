@@ -1,8 +1,6 @@
 #!/usr/bin/env node
-// Claude Code hook (PreToolUse, Bash) for this repository:
-// - blocks tools/deploy.sh / `npm run deploy`: that script is from the Apps Script era and would
-//   point public/config.js back at the frozen Google server;
-// - runs `npm test` before any `git push` and blocks the push (exit 2) if it fails.
+// Claude Code hook (PreToolUse, Bash) for this repository: runs `npm test` before any `git push`
+// and blocks the push (exit 2) if it fails. tools/deploy.sh runs the same tests itself first.
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,15 +13,6 @@ try {
   cmd = JSON.parse(raw).tool_input?.command || "";
 } catch {
   process.exit(0);
-}
-
-if (/tools\/deploy\.sh|\bnpm\s+(run|run-script)\s+deploy\b/.test(cmd)) {
-  process.stderr.write(
-    "Blocked: tools/deploy.sh is the old Apps Script deploy and would point the app back at the " +
-      "frozen Google server. Screens go live by pushing to the default branch (GitHub Actions); " +
-      "the server by `npx wrangler deploy` from worker/. See CLAUDE.md, 'Going live'.\n",
-  );
-  process.exit(2);
 }
 
 if (!/\bgit\b[^;&|\n]*\bpush\b/.test(cmd)) process.exit(0);

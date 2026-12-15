@@ -39,7 +39,7 @@ bot, inside Telegram. The app and the bot's messages are in Russian.
 
 | Part | Where |
 |---|---|
-| The screens (`public/`) | **GitHub Pages**, free: `https://popovnehuligan.github.io/hrvdhub/` |
+| The screens (`public/`) | **GitHub Pages**, free: `https://horovodart.github.io/hrvdwishlist/` (published by GitHub Actions from the default branch) |
 | The server (`worker/`) | **Cloudflare Workers**, free: `https://hrvd-wishlist.horovod.workers.dev` — answers in ~0.2 s and never sleeps |
 | The data | Cloudflare **D1** database `hrvd-wishlist` (tables `wishes`, `votes`, `props`, `rids`, see `worker/schema.sql`) |
 | Photos | Cloudflare **KV** `hrvd-wishlist-photos` (each with a ~480px copy for the cards); photos from before the move stay on Google Drive |
@@ -50,13 +50,19 @@ The server was a Google Apps Script (`apps-script/`) until 30.09.2026; it took u
 up. It still answers app copies Telegram has cached (the list only, no changes: `MOVED_TO`), and can
 be switched off in its Apps Script editor once nobody uses the old copies.
 
-### Deploying the server
+### Going live
 
 ```sh
-cd worker && npm install
-export CLOUDFLARE_API_TOKEN=…   # a token with "Edit Cloudflare Workers" + D1 Edit
-npx wrangler deploy --var VERSION:$(git rev-parse --short HEAD)
+tools/deploy.sh "what changed"   # or with no message, to put live what is already committed
 ```
+One command, like the bar bot's: tests → the server on Cloudflare → push to the default branch
+(GitHub Actions publishes the screens) → the bot's menu button gets a fresh `?v=<commit>` address
+→ checks that the live server answers with the new version. It stops before changing anything if
+the tests fail or the default branch has commits this copy lacks. It needs `.env.local` (not in
+git) with `CLOUDFLARE_API_TOKEN` (a token with "Edit Cloudflare Workers" + D1 Edit) and
+`BOT_TOKEN` (for the menu button).
+
+The server alone, by hand: `cd worker && npm install && npx wrangler deploy --var VERSION:$(git rev-parse --short HEAD)`.
 The bot key is a Worker secret (`npx wrangler secret put BOT_TOKEN`). Settings (`GROUP_CHAT_ID`,
 `TOPIC_ID`, `ADMIN_IDS`, `NOTIFY_CHAT_ID`, `CURRENCY`, `REMINDER_HOUR`, `ACCESS_GROUPS`, …) live in the
 `props` table: `npx wrangler d1 execute hrvd-wishlist --remote --command "…"`.

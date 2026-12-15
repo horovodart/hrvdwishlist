@@ -1,60 +1,79 @@
 #!/usr/bin/env bash
 # Puts the wishlist live, the same way as the bar bot (horovodart/hrvdbarbot):
-# tests → Google Apps Script (clasp) → GitHub Pages → the bot's menu button.
+# tests → server on Cloudflare → screens to the default branch (GitHub Actions publishes them)
+# → the bot's menu button with a fresh address → the live server answers with this version.
 #
-#   npx @google/clasp login      — once, with the horovod.info@gmail.com Google account
-#   tools/deploy.sh              — every time
+#   tools/deploy.sh "what changed"   — commit the changes, then put everything live
+#   tools/deploy.sh                  — put live what is already committed
 #
-# The first run creates the Google Sheet «HOROVOD · Вишлист» with its script on that account.
-# After the first run, in the Apps Script editor (Project Settings → Script Properties) add
-# BOT_TOKEN and APP_URL, then run setup() once and allow the access Google asks for.
-set -euo pipefail
+# Needs .env.local (never in git) with CLOUDFLARE_API_TOKEN ("Edit Cloudflare Workers" + D1 Edit)
+# and, to refresh the bot's menu button, BOT_TOKEN. Nothing goes out if the tests fail.
+# Until 30.09.2026 this script deployed the Google Apps Script backend; that one is frozen now.
+set -uo pipefail
 cd "$(dirname "$0")/.."
-CLASP="npx --yes @google/clasp@3"
-PAGES_URL="${PAGES_URL:-https://popovnehuligan.github.io/hrvdhub/}"
+
+API="https://hrvd-wishlist.horovod.workers.dev/"
+PAGES_URL="https://horovodart.github.io/hrvdwishlist/"
+MSG="${1:-}"
+[ -f .env.local ] && . ./.env.local
+export CLOUDFLARE_API_TOKEN="${CLOUDFLARE_API_TOKEN:-}"
 
 die () { echo; echo "✗ $1"; exit 1; }
 
-npm test >/dev/null || die "Tests failed, nothing was deployed."
-node tools/build-gs.mjs >/dev/null
+[ -n "$CLOUDFLARE_API_TOKEN" ] || die "No CLOUDFLARE_API_TOKEN in .env.local: the server can't be deployed."
+grep -q "API: '$API'" public/config.js || die "public/config.js doesn't point at $API: nothing was deployed."
+
+# 1. Tests. Nothing else runs if they fail.
+npm test >/dev/null 2>&1 || die "Tests failed, nothing was deployed (npm test shows why)."
+node tools/build-gs.mjs --check >/dev/null || die "apps-script/Shared.gs is out of date: run node tools/build-gs.mjs."
 echo "✓ tests"
 
-# 1. Google Apps Script. The first time: create the sheet and its script.
-if [ ! -f .clasp.json ]; then
-  $CLASP create --type sheets --title "HOROVOD · Вишлист" --rootDir apps-script || die "clasp create failed (run: npx @google/clasp login)"
+# 2. Commit, if there are changes.
+if [ -n "$(git status --porcelain)" ]; then
+  [ -n "$MSG" ] || die "There are uncommitted changes: pass a message, tools/deploy.sh \"what changed\"."
+  git add -A && git commit -q -m "$MSG" || die "Commit failed."
 fi
-$CLASP push --force >/dev/null || die "clasp push failed."
-DEPLOY_ID="$(cat apps-script/DEPLOYMENT_ID 2>/dev/null || true)"
-if [ -z "$DEPLOY_ID" ]; then
-  OUT="$($CLASP deploy --description "wishlist")" || die "clasp deploy failed."
-  DEPLOY_ID="$(echo "$OUT" | grep -oE 'AKfy[A-Za-z0-9_-]+' | head -1)"
-  [ -n "$DEPLOY_ID" ] || die "Could not read the deployment id from: $OUT"
-  echo "$DEPLOY_ID" > apps-script/DEPLOYMENT_ID
-else
-  $CLASP deploy --deploymentId "$DEPLOY_ID" --description "$(git log -1 --pretty=%s)" >/dev/null || die "clasp deploy failed."
-fi
-API="https://script.google.com/macros/s/$DEPLOY_ID/exec"
-echo "✓ Apps Script: $API"
+VERSION="$(git rev-parse --short HEAD)"
 
-# 2. The app learns the script's address and goes to GitHub Pages (via main).
-sed -i.bak "s#API: '[^']*'#API: '$API'#" public/config.js && rm -f public/config.js.bak
-git add -A public/config.js .clasp.json apps-script/DEPLOYMENT_ID apps-script/Shared.gs
-git diff --cached --quiet || git commit -qm "Connect the app to Apps Script"
-git push -q origin HEAD:main || die "git push to main failed."
-echo "✓ GitHub Pages: $PAGES_URL (published in a minute or two)"
+# 3. The screens go out from the default branch: make sure this commit can be pushed there
+#    before anything changes on the server.
+DEFAULT="$(git remote show origin 2>/dev/null | sed -n 's/.*HEAD branch: //p')"
+[ -n "$DEFAULT" ] || die "Could not find the repository's default branch."
+git fetch -q origin "$DEFAULT" || die "git fetch of $DEFAULT failed."
+git merge-base --is-ancestor FETCH_HEAD HEAD \
+  || die "$DEFAULT has commits this copy doesn't have: pull them first, nothing was deployed."
 
-# 3. The bot's menu button with a fresh address, so Telegram doesn't keep an old copy.
-if [ -f .env.local ]; then
-  . ./.env.local
-  URL="${PAGES_URL}?v=$(git rev-parse --short HEAD)"
+# 4. The server on Cloudflare first: it must keep answering the screens Telegram still has cached.
+#    A wrangler request once hung for 11 minutes, so each attempt gets 3 minutes, three attempts.
+[ -d worker/node_modules ] || (cd worker && npm install --silent) || die "npm install in worker/ failed."
+LOG="$(mktemp)"
+for try in 1 2 3; do
+  (cd worker && perl -e 'alarm shift; exec @ARGV' 180 npx --yes wrangler deploy --var "VERSION:$VERSION" </dev/null >"$LOG" 2>&1) \
+    && grep -q "Current Version ID" "$LOG" && break
+  echo "  wrangler: attempt $try failed, trying again"
+  [ "$try" = 3 ] && { tail -20 "$LOG"; die "wrangler deploy failed."; }
+  sleep 5
+done
+echo "✓ server: $API"
+
+# 5. The screens: GitHub Actions publishes public/ from the default branch.
+git push -q origin "HEAD:$DEFAULT" || die "git push to $DEFAULT failed (the server is already updated)."
+echo "✓ screens: pushed to $DEFAULT, GitHub publishes $PAGES_URL in a minute or two"
+
+# 6. The bot's menu button with a fresh address, so Telegram doesn't keep an old copy.
+if [ -n "${BOT_TOKEN:-}" ]; then
+  URL="${PAGES_URL}?v=$VERSION"
   curl -s -X POST "https://api.telegram.org/bot$BOT_TOKEN/setChatMenuButton" -H 'Content-Type: application/json' \
     -d "{\"menu_button\":{\"type\":\"web_app\",\"text\":\"Вишлист\",\"web_app\":{\"url\":\"$URL\"}}}" | grep -q '"ok":true' \
-    && echo "✓ Bot menu button: $URL" || echo "! Could not update the bot's menu button"
+    && echo "✓ bot menu button: $URL" || echo "! Could not update the bot's menu button"
+else
+  echo "! No BOT_TOKEN in .env.local: the bot's menu button was not refreshed"
 fi
 
-# 4. The live script must answer.
-for i in 1 2 3 4; do
-  curl -s -L --max-time 30 "$API" | grep -q '"alive":true' && { echo "✓ Apps Script answers"; echo; echo "Done."; exit 0; }
-  sleep $((i * 3))
+# 7. The live server must answer with this version.
+for i in 1 2 3 4 5; do
+  curl -s --max-time 15 "$API" | grep -q "\"version\":\"$VERSION\"" \
+    && { echo "✓ the server answers with version $VERSION"; echo; echo "Done."; exit 0; }
+  sleep $((i * 2))
 done
-die "Apps Script doesn't answer yet at $API"
+die "The server doesn't answer with version $VERSION yet: check $API"
