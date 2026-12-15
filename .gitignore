@@ -6,3 +6,9 @@ data/
 data-demo/
 .env.local
 .wrangler/
+
+# local secrets and personal settings: never committed, also not by tools/deploy.sh
+.dev.vars
+.env.*
+.claude/settings.local.json
+!.env.example

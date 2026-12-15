@@ -49,8 +49,10 @@ cd public && python3 -m http.server 8000          # look at the app; demo mode o
 
 1. `npm test` is green. A hook in `.claude/settings.json` runs it before every `git push` and
    blocks the push if it fails; don't bypass it.
-2. Run the `release-reviewer` agent on the changes since the last release and fix what it marks
-   as blocking.
+2. If the change touches the Worker's logic (`worker/`), `public/lib/shared.js`, access and
+   roles, or how wishes and votes are stored, run the `release-reviewer` agent on the changes
+   since the last release and fix what it marks as blocking. Texts, styling, images, docs and
+   settings go without it: the review takes minutes.
 3. `tools/deploy.sh "what changed"` (same as `npm run deploy`): tests → `wrangler deploy` of the
    Worker → push to the default branch → bot menu button with a fresh `?v=<commit>` address →
    checks the live Worker answers with this version. It needs `.env.local` with

@@ -28,27 +28,42 @@ npm test >/dev/null 2>&1 || die "Tests failed, nothing was deployed (npm test sh
 node tools/build-gs.mjs --check >/dev/null || die "apps-script/Shared.gs is out of date: run node tools/build-gs.mjs."
 echo "✓ tests"
 
-# 2. Commit, if there are changes.
-if [ -n "$(git status --porcelain)" ]; then
-  [ -n "$MSG" ] || die "There are uncommitted changes: pass a message, tools/deploy.sh \"what changed\"."
-  git add -A && git commit -q -m "$MSG" || die "Commit failed."
-fi
-VERSION="$(git rev-parse --short HEAD)"
-
-# 3. The screens go out from the default branch: make sure this commit can be pushed there
-#    before anything changes on the server.
-DEFAULT="$(git remote show origin 2>/dev/null | sed -n 's/.*HEAD branch: //p')"
+# 2. The screens go out from the default branch: make sure this copy has everything that is
+#    there before committing or changing anything. (ls-remote: git's own wording is translated.)
+DEFAULT="$(git ls-remote --symref origin HEAD 2>/dev/null | sed -n 's#^ref: refs/heads/\(.*\)[[:space:]]HEAD$#\1#p')"
 [ -n "$DEFAULT" ] || die "Could not find the repository's default branch."
 git fetch -q origin "$DEFAULT" || die "git fetch of $DEFAULT failed."
 git merge-base --is-ancestor FETCH_HEAD HEAD \
   || die "$DEFAULT has commits this copy doesn't have: pull them first, nothing was deployed."
 
+# 3. Commit, if there are changes. New files must be added on purpose (git add), so that a
+#    stray local file, a secret say, never goes out with a release.
+NEW="$(git ls-files --others --exclude-standard)"
+[ -z "$NEW" ] || die "New files that aren't in git yet — git add them or put them in .gitignore, nothing was deployed:
+$NEW"
+if [ -n "$(git status --porcelain)" ]; then
+  [ -n "$MSG" ] || die "There are uncommitted changes: pass a message, tools/deploy.sh \"what changed\"."
+  git add -u && git commit -q -m "$MSG" || die "Commit failed."
+fi
+VERSION="$(git rev-parse --short HEAD)"
+
 # 4. The server on Cloudflare first: it must keep answering the screens Telegram still has cached.
 #    A wrangler request once hung for 11 minutes, so each attempt gets 3 minutes, three attempts.
+#    On timeout the whole process group is stopped, so an abandoned attempt can't finish later
+#    and put an older version back.
+timeout_group () {   # timeout_group SECONDS command…
+  perl -e '
+    my $t = shift; my $pid = fork; die "fork: $!" unless defined $pid;
+    if (!$pid) { setpgrp(0, 0); exec @ARGV or exit 127 }
+    $SIG{ALRM} = sub { kill "TERM", -$pid; sleep 5; kill "KILL", -$pid; exit 124 };
+    alarm $t; waitpid($pid, 0);
+    exit($? & 127 ? 128 + ($? & 127) : $? >> 8);
+  ' "$@"
+}
 [ -d worker/node_modules ] || (cd worker && npm install --silent) || die "npm install in worker/ failed."
 LOG="$(mktemp)"
 for try in 1 2 3; do
-  (cd worker && perl -e 'alarm shift; exec @ARGV' 180 npx --yes wrangler deploy --var "VERSION:$VERSION" </dev/null >"$LOG" 2>&1) \
+  (cd worker && timeout_group "${WRANGLER_TIMEOUT:-180}" npx --yes wrangler deploy --var "VERSION:$VERSION" </dev/null >"$LOG" 2>&1) \
     && grep -q "Current Version ID" "$LOG" && break
   echo "  wrangler: attempt $try failed, trying again"
   [ "$try" = 3 ] && { tail -20 "$LOG"; die "wrangler deploy failed."; }

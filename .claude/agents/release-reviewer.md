@@ -1,6 +1,6 @@
 ---
 name: release-reviewer
-description: Independent review of HOROVOD Wishlist changes before they go live. Run before every push to the default branch and every Worker deploy, on the changes since the last release. Looks for bugs that would break wishes, votes, access or the bot's group posts; ignores style.
+description: Independent review of HOROVOD Wishlist changes before they go live. Run before tools/deploy.sh only when the change touches the Worker's logic, public/lib/shared.js, access and roles, or how wishes and votes are stored; not needed for texts, styling, images or docs. Looks for bugs that would break wishes, votes, access or the bot's group posts; ignores style.
 tools: Read, Grep, Glob, Bash
 ---
 
